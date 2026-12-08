@@ -1,6 +1,6 @@
 """
-Pipeline ETL para ingestão dos dados tratados de Dengue (SINAN/PySUS)
-em banco de dados relacional (SQLite, PostgreSQL, MySQL) via SQLAlchemy.
+Pipeline ETL para ingestão dos dados tratados de Dengue (PySUS)
+em banco de dados relacional, via SQLAlchemy.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -34,7 +35,6 @@ from sqlalchemy.engine import Engine
 
 
 def encontrar_raiz_projeto(inicio: Optional[Path] = None) -> Path:
-    """Sobe na árvore de diretórios até localizar o README.md do projeto."""
     pasta = (inicio or Path(__file__)).resolve()
     if pasta.is_file():
         pasta = pasta.parent
@@ -50,12 +50,10 @@ RAIZ_PROJETO = encontrar_raiz_projeto()
 if str(RAIZ_PROJETO) not in sys.path:
     sys.path.insert(0, str(RAIZ_PROJETO))
 
-from src.transform import dengue_schema as dengue  # noqa: E402
+from src.transform import dengue_schema as dengue
 
 
-# ---------------------------------------------------------------------------
-# Definição do Schema Relacional (SQLAlchemy Core)
-# ---------------------------------------------------------------------------
+
 metadata = MetaData()
 
 dim_sexo = Table(
@@ -100,6 +98,15 @@ dim_sim_nao_ignorado = Table(
     Column("descricao", String(20), nullable=False),
 )
 
+dim_unidade = Table(
+    "dim_unidade",
+    metadata,
+    Column("id_unidade", String(15), primary_key=True),
+    Column("sg_uf_not", String(2), primary_key=True),
+    Column("id_municip", String(7), primary_key=True),
+    Column("id_regiona", String(10), primary_key=True),
+)
+
 controle_importacoes = Table(
     "controle_importacoes",
     metadata,
@@ -121,25 +128,21 @@ notificacoes_dengue = Table(
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("arquivo_origem", String(255), nullable=False, index=True),
-    # Identificação
     Column("tp_not", String(2), nullable=False, default="2"),
     Column("dt_notific", Date, nullable=True, index=True),
     Column("sg_uf_not", String(2), nullable=True),
     Column("id_municip", String(7), nullable=True),
     Column("id_regiona", String(10), nullable=True),
     Column("id_unidade", String(15), nullable=True),
-    # Demografia
     Column("ano_nasc", SmallInteger, nullable=True),
     Column("idade_anos", SmallInteger, nullable=True),
     Column("cs_sexo", String(1), ForeignKey("dim_sexo.id_sexo"), nullable=True),
     Column("cs_raca", String(1), ForeignKey("dim_raca.id_raca"), nullable=True),
     Column("cs_escol_n", String(2), ForeignKey("dim_escolaridade.id_escol"), nullable=True),
-    # Comorbidades e Internação
     Column("diabetes", String(1), ForeignKey("dim_sim_nao_ignorado.id_codigo"), nullable=True),
     Column("hipertensa", String(1), ForeignKey("dim_sim_nao_ignorado.id_codigo"), nullable=True),
     Column("hospitaliz", String(1), ForeignKey("dim_sim_nao_ignorado.id_codigo"), nullable=True),
     Column("dt_interna", Date, nullable=True),
-    # Epidemiologia e Desfecho
     Column("tpautocto", String(1), ForeignKey("dim_sim_nao_ignorado.id_codigo"), nullable=True),
     Column(
         "classi_fin",
@@ -157,14 +160,26 @@ notificacoes_dengue = Table(
     ),
     Index("idx_dengue_geo_data", "sg_uf_not", "id_municip", "dt_notific"),
     Index("idx_dengue_desfecho_data", "classi_fin", "evolucao", "dt_notific"),
+    ForeignKeyConstraint(
+        ["id_unidade", "sg_uf_not", "id_municip", "id_regiona"],
+        [
+            "dim_unidade.id_unidade",
+            "dim_unidade.sg_uf_not",
+            "dim_unidade.id_municip",
+            "dim_unidade.id_regiona",
+        ],
+    ),
 )
 
+COLUNAS_VALIDACAO = [
+    coluna.name
+    for coluna in notificacoes_dengue.columns
+    if coluna.name not in {"id", "arquivo_origem", "criado_em"}
+]
 
-# ---------------------------------------------------------------------------
-# Carga das Tabelas de Domínio
-# ---------------------------------------------------------------------------
+
+
 def popular_dimensoes(engine: Engine) -> None:
-    """Insere os domínios do SINAN nas tabelas dim_* de forma idempotente."""
     dominios_sim_nao = {
         **dengue.MAPAS_DOMINIO["DIABETES"],
         **dengue.MAPAS_DOMINIO["TPAUTOCTO"],
@@ -191,9 +206,43 @@ def popular_dimensoes(engine: Engine) -> None:
                 conn.execute(insert(tabela), novos)
 
 
-# ---------------------------------------------------------------------------
-# Transformação e Carga em Lotes
-# ---------------------------------------------------------------------------
+def popular_dim_unidade(
+    engine: Engine,
+    df: Optional[pd.DataFrame] = None,
+) -> None:
+    """Insere combinações completas de unidade e localidade sem duplicá-las."""
+    colunas = ["id_unidade", "sg_uf_not", "id_municip", "id_regiona"]
+    with engine.begin() as conn:
+        if df is None:
+            colunas_fato = [notificacoes_dengue.c[col] for col in colunas]
+            registros = [
+                dict(registro)
+                for registro in conn.execute(
+                    select(*colunas_fato)
+                    .where(*(coluna.is_not(None) for coluna in colunas_fato))
+                    .distinct()
+                ).mappings()
+            ]
+        else:
+            if not set(colunas).issubset(df.columns):
+                return
+            unidades = df[colunas].dropna().drop_duplicates()
+            registros = unidades.to_dict(orient="records")
+
+        if not registros:
+            return
+
+        existentes = set(conn.execute(select(*[dim_unidade.c[col] for col in colunas])).all())
+        novos = [
+            registro
+            for registro in registros
+            if tuple(registro[col] for col in colunas) not in existentes
+        ]
+        if novos:
+            conn.execute(insert(dim_unidade), novos)
+
+
+
 DOMINIOS_VALIDOS: dict[str, set[str]] = {
     "cs_sexo": set(dengue.MAPAS_DOMINIO["CS_SEXO"].keys()),
     "cs_raca": set(dengue.MAPAS_DOMINIO["CS_RACA"].keys()),
@@ -217,7 +266,6 @@ def preparar_lote_para_sql(df_bruto: pd.DataFrame, nome_arquivo: str) -> pd.Data
 
     df.columns = [c.lower() for c in df.columns]
 
-    # Garante que códigos fora do domínio oficial não quebrem as Foreign Keys
     for col_fk, validos in DOMINIOS_VALIDOS.items():
         if col_fk in df.columns:
             serie = df[col_fk].astype("string").str.strip()
@@ -240,6 +288,63 @@ def preparar_lote_para_sql(df_bruto: pd.DataFrame, nome_arquivo: str) -> pd.Data
     return df.where(pd.notnull(df), None)
 
 
+def _normalizar_valor_comparacao(valor: object) -> object:
+    if pd.isna(valor):
+        return None
+    if isinstance(valor, pd.Timestamp):
+        return valor.date()
+    if hasattr(valor, "item"):
+        return valor.item()
+    return valor
+
+
+def csv_confere_com_banco(
+    caminho_csv: Path,
+    engine: Engine,
+    chunksize: int = 50_000,
+) -> bool:
+    """Compara em ordem de carga os dados normalizados do CSV e da tabela SQL."""
+    nome_arquivo = caminho_csv.name
+    stmt = (
+        select(
+            *[notificacoes_dengue.c[coluna] for coluna in COLUNAS_VALIDACAO]
+        )
+        .where(notificacoes_dengue.c.arquivo_origem == nome_arquivo)
+        .order_by(notificacoes_dengue.c.id)
+    )
+    sentinela = object()
+
+    with engine.connect() as conn:
+        linhas_banco = iter(
+            conn.execution_options(stream_results=True).execute(stmt)
+        )
+        with pd.read_csv(
+            caminho_csv,
+            usecols=lambda coluna: coluna in dengue.COLUNAS_DENGUE,
+            dtype=str,
+            chunksize=chunksize,
+        ) as leitor:
+            for chunk_bruto in leitor:
+                df_limpo = preparar_lote_para_sql(chunk_bruto, nome_arquivo)
+                for coluna in COLUNAS_VALIDACAO:
+                    if coluna not in df_limpo.columns:
+                        df_limpo[coluna] = None
+
+                for linha_csv in df_limpo[COLUNAS_VALIDACAO].itertuples(
+                    index=False,
+                    name=None,
+                ):
+                    linha_banco = next(linhas_banco, sentinela)
+                    if linha_banco is sentinela:
+                        return False
+                    if tuple(map(_normalizar_valor_comparacao, linha_csv)) != tuple(
+                        map(_normalizar_valor_comparacao, linha_banco)
+                    ):
+                        return False
+
+            return next(linhas_banco, sentinela) is sentinela
+
+
 def arquivo_ja_importado(engine: Engine, nome_arquivo: str) -> bool:
     """Verifica se o arquivo já possui carga concluída com sucesso."""
     stmt = (
@@ -257,13 +362,20 @@ def carregar_csv_para_sql(
     engine: Engine,
     chunksize: int = 50_000,
     sobrescrever: bool = False,
+    verificar_consistencia: bool = False,
 ) -> int:
     """Lê um CSV bruto em chunks, aplica o schema e insere no banco SQL."""
     nome_arquivo = caminho_csv.name
 
     if not sobrescrever and arquivo_ja_importado(engine, nome_arquivo):
-        print(f"[PULADO] {nome_arquivo} já foi importado anteriormente.")
-        return 0
+        if not verificar_consistencia:
+            print(f"[PULADO] {nome_arquivo} já foi importado anteriormente.")
+            return 0
+        if csv_confere_com_banco(caminho_csv, engine, chunksize):
+            print(f"[VERIFICADO] {nome_arquivo} confere com o banco; carga não repetida.")
+            return 0
+        print(f"[DIVERGÊNCIA] {nome_arquivo} difere do banco; regravando os registros.")
+        sobrescrever = True
 
     if sobrescrever:
         with engine.begin() as conn:
@@ -291,6 +403,7 @@ def carregar_csv_para_sql(
 
         for idx, chunk_bruto in enumerate(leitor, start=1):
             df_limpo = preparar_lote_para_sql(chunk_bruto, nome_arquivo)
+            popular_dim_unidade(engine, df_limpo)
             df_limpo.to_sql(
                 name="notificacoes_dengue",
                 con=engine,
@@ -363,11 +476,19 @@ def main() -> None:
         action="store_true",
         help="Reimporta arquivos já marcados como SUCESSO substituindo registros anteriores.",
     )
+    parser.add_argument(
+        "--verificar-integridade",
+        action="store_true",
+        help=(
+            "Compara CSVs já importados com o banco e reimporta os que tiverem divergências."
+        ),
+    )
     args = parser.parse_args()
 
     engine = create_engine(args.db_url, future=True)
     metadata.create_all(engine)
     popular_dimensoes(engine)
+    popular_dim_unidade(engine)
 
     if args.arquivo:
         arquivos = [args.arquivo]
@@ -384,6 +505,7 @@ def main() -> None:
             engine=engine,
             chunksize=args.chunksize,
             sobrescrever=args.sobrescrever,
+            verificar_consistencia=args.verificar_integridade,
         )
 
 
