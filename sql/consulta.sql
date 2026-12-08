@@ -2,6 +2,16 @@ use diabetes;
 
 --Consultas por demografico específico de taxa de óbito
 
+--consulta de taxa de óbito geral
+SELECT
+    COUNT(*) AS total_notificacoes,
+    SUM(CASE WHEN n.evolucao = '2' THEN 1 ELSE 0 END) AS obitos_pelo_agravo,
+    ROUND(
+        100.0 * SUM(CASE WHEN n.evolucao = '2' THEN 1 ELSE 0 END) / COUNT(*),
+        2
+    ) AS taxa_obito_pct
+FROM notificacoes_dengue AS n;
+
 --consulta de taxa de óbito por diabetes
 SELECT
     diabetes.descricao AS diabetes,

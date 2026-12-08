@@ -1,4 +1,4 @@
-# ETL de dados públicos de Dengue
+# datasus-etl — ETL de dados públicos de Dengue
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Pandas](https://img.shields.io/badge/Pandas-data%20processing-150458?logo=pandas&logoColor=white)
@@ -8,7 +8,7 @@
 
 Pipeline de dados desenvolvido em Python para automatizar a ingestão, transformação, validação e carga de notificações de dengue do SINAN, utilizando fontes públicas disponibilizadas pelo PySUS/DataSUS.
 
-> **Nota sobre o escopo:** este projeto implementa o fluxo de dados de **dengue/SINAN**. Apesar do nome do repositório, o processamento do Sistema de Informações Hospitalares (SIH) ainda não está incluído.
+> **Escopo atual:** apesar do nome abrangente `datasus-etl`, o fluxo implementado atualmente trata dados de **dengue/SINAN**. A integração do SIH e de outras doenças ainda não está incluída.
 
 ## Por que este projeto é relevante
 
@@ -32,8 +32,9 @@ Este repositório demonstra uma implementação prática de engenharia e anális
 - **Controle de execução:** registro de arquivos processados, quantidade de registros, status e mensagens de erro.
 - **Reprocessamento seguro:** cargas concluídas são ignoradas por padrão e podem ser sobrescritas explicitamente.
 - **Verificação de integridade:** comparação entre o CSV normalizado e os registros já existentes no banco.
-- **Análise:** consultas SQL prontas para segmentação por faixa etária, sexo, comorbidades, município e período.
-- **Exploração:** notebook Jupyter com exemplos de carga e consulta dos dados.
+- **Análise:** nove consultas SQL com totais e taxa de óbito pelo agravo, segmentadas por diabetes, hipertensão, sexo, faixa etária, combinações de comorbidades, mês e município.
+- **Visualização:** gráficos de volume de notificações e taxa de óbito por comorbidades e sexo, além da evolução mensal das notificações.
+- **Exploração:** notebook Jupyter com inspeção e preparação dos dados, carga incremental para o banco e execução das consultas analíticas.
 
 ## Arquitetura do projeto
 
@@ -106,7 +107,7 @@ docs/
 └── fontes_e_licencas.md
 ```
 
-Os arquivos de dados, bancos locais, logs e ambientes virtuais não são versionados.
+Os arquivos de dados, bancos locais, logs e ambientes virtuais não são versionados. O ETL de linha de comando procura todos os arquivos `dengue_*.csv` presentes em `data/raw/`; assim, novos anos podem ser incluídos na carga sem alterar a consulta SQL. No ambiente de desenvolvimento, os dados usados nas análises abrangem 2019–2024. A disponibilidade desses arquivos depende da extração ou inclusão local.
 
 ## Como executar
 
@@ -135,7 +136,7 @@ Na raiz do projeto:
 python src\extract\dengue_collector.py
 ```
 
-O coletor configurado baixa os arquivos de dengue de 2019 a 2023 para `data/raw/`.
+O coletor configurado baixa os arquivos de dengue de 2019 a 2024 para `data/raw/`. A carga SQL processa todos os arquivos `dengue_*.csv` encontrados nessa pasta.
 
 ### 4. Executar o ETL
 
@@ -188,15 +189,15 @@ Bancos diferentes de SQLite podem exigir o driver SQL correspondente instalado n
 
 ## Notebook e análises SQL
 
-Abra [notebooks/01_exploracao_inicial.ipynb](notebooks/01_exploracao_inicial.ipynb) no VS Code com o ambiente virtual selecionado. O notebook demonstra:
+Abra [notebooks/01_exploracao_inicial.ipynb](notebooks/01_exploracao_inicial.ipynb) no VS Code com o ambiente virtual selecionado. O notebook carrega os CSVs anuais de 2019 a 2024 para o banco em lotes, executa as consultas em [sql/consulta.sql](sql/consulta.sql) e apresenta os resultados. A carga é feita no banco; não é necessário manter todos os anos simultaneamente em um DataFrame Pandas. As análises implementadas são:
 
-- carregamento e preparação dos dados;
-- execução da carga no banco;
-- consultas por diabetes, hipertensão, sexo e faixa etária;
-- taxa de óbito pelo agravo;
-- distribuição mensal e concentração geográfica dos casos.
+- total geral de notificações, óbitos pelo agravo e taxa correspondente;
+- comparação de notificações e taxa de óbito para diabetes, hipertensão e presença simultânea das duas condições;
+- notificações e taxa de óbito por sexo e por faixas etárias, incluindo o cruzamento entre idade e sexo;
+- evolução mensal das notificações ao longo do período;
+- 20 municípios com maior número de casos e suas taxas de óbito, excluindo casos descartados e mantendo classificações ausentes.
 
-As consultas estão centralizadas em [sql/consulta.sql](sql/consulta.sql).
+O notebook inclui gráficos de barras para comparar volume e taxa por comorbidades e sexo, e um gráfico de linha para a evolução mensal. A consulta municipal retorna códigos de UF e município; ainda não há mapa na visualização.
 
 ## Qualidade e testes
 
@@ -220,12 +221,14 @@ python -m unittest discover -s tests -p "test_*.py"
 
 ## Próximos passos
 
-- ampliar o período de extração e tornar os anos configuráveis;
+- ampliar o período do coletor para incluir os anos mais recentes e tornar os anos configuráveis;
 - completar o dicionário de dados e a documentação das fontes;
 - tornar o modelo SQL disponível em múltiplos dialectos;
 - adicionar cobertura de testes para extração e fluxo completo;
-- incluir consultas analíticas por indicadores geográficos;
-- evoluir o projeto para incluir os dados do SIH, alinhado ao nome do repositório;
+- ampliar o conjunto de consultas e gráficos para comparar tendências e indicadores epidemiológicos;
+- mapear notificações por município e estado, usando códigos geográficos e limites territoriais de referência;
+- integrar dados de outras doenças para permitir comparações gerais entre agravos, documentando diferenças de período, definição e cobertura;
+- avaliar a inclusão dos dados do SIH em uma etapa futura;
 - organizar a automação com CI/CD.
 
 ## Dados e privacidade
