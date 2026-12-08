@@ -64,6 +64,12 @@ O fluxo cria um modelo relacional em que `notificacoes_dengue` representa os reg
 
 Diagramas detalhados e o modelo lógico estão em [docs/diagramas_relacionamento.md](docs/diagramas_relacionamento.md).
 
+## Documentação de referência
+
+- [Dicionário de dados](dicionario_de_dados.md): tabelas, colunas, dimensões, domínios e definições usadas nas consultas, incluindo pendências de conferência.
+- [Fontes e licenças](fontes_e_licencas.md): origem e obtenção dos dados, considerações de uso e redistribuição, regras de privacidade e forma de citação. O documento também esclarece que a MIT se aplica ao código e à documentação, não aos dados nem às dependências.
+- [LICENSE](LICENSE): texto da licença MIT deste projeto.
+
 ## Stack técnica
 
 - **Python**
@@ -79,6 +85,10 @@ Diagramas detalhados e o modelo lógico estão em [docs/diagramas_relacionamento
 ## Estrutura do repositório
 
 ```text
+LICENSE                     licença MIT do código e da documentação
+dicionario_de_dados.md      dicionário de tabelas, campos e domínios
+fontes_e_licencas.md        fontes, uso dos dados e licenças
+
 src/
 ├── extract/                 download dos dados de dengue
 ├── transform/               limpeza, tipagem e regras de domínio
@@ -103,9 +113,11 @@ tests/
 docs/
 ├── diagramas_relacionamento.md
 ├── diagrama_er.png
-├── dicionario_de_dados.md
-└── fontes_e_licencas.md
+├── dicionario_de_dados.md     placeholder pendente
+└── fontes_e_licencas.md       placeholder pendente
 ```
+
+As versões completas do dicionário e das fontes/licenças estão na raiz do projeto, nos links acima.
 
 Os arquivos de dados, bancos locais, logs e ambientes virtuais não são versionados. O ETL de linha de comando procura todos os arquivos `dengue_*.csv` presentes em `data/raw/`; assim, novos anos podem ser incluídos na carga sem alterar a consulta SQL. No ambiente de desenvolvimento, os dados usados nas análises abrangem 2019–2024. A disponibilidade desses arquivos depende da extração ou inclusão local.
 
@@ -187,17 +199,55 @@ python src\load\etl_dengue_sql.py
 
 Bancos diferentes de SQLite podem exigir o driver SQL correspondente instalado no ambiente.
 
-## Notebook e análises SQL
+## Notebook, perguntas e resultados
 
-Abra [notebooks/01_exploracao_inicial.ipynb](notebooks/01_exploracao_inicial.ipynb) no VS Code com o ambiente virtual selecionado. O notebook carrega os CSVs anuais de 2019 a 2024 para o banco em lotes, executa as consultas em [sql/consulta.sql](sql/consulta.sql) e apresenta os resultados. A carga é feita no banco; não é necessário manter todos os anos simultaneamente em um DataFrame Pandas. As análises implementadas são:
+Abra [notebooks/01_exploracao_inicial.ipynb](notebooks/01_exploracao_inicial.ipynb) no VS Code com o ambiente virtual selecionado. O notebook carrega os CSVs de 2019 a 2024 para o banco em lotes e executa as consultas definidas em [sql/consulta.sql](sql/consulta.sql). A carga é feita no banco, sem manter todos os anos simultaneamente em um DataFrame Pandas.
 
-- total geral de notificações, óbitos pelo agravo e taxa correspondente;
-- comparação de notificações e taxa de óbito para diabetes, hipertensão e presença simultânea das duas condições;
-- notificações e taxa de óbito por sexo e por faixas etárias, incluindo o cruzamento entre idade e sexo;
-- evolução mensal das notificações ao longo do período;
-- 20 municípios com maior número de casos e suas taxas de óbito, excluindo casos descartados e mantendo classificações ausentes.
+### Registros carregados
 
-O notebook inclui gráficos de barras para comparar volume e taxa por comorbidades e sexo, e um gráfico de linha para a evolução mensal. A consulta municipal retorna códigos de UF e município; ainda não há mapa na visualização.
+Na execução registrada no notebook, o arquivo de 2019 já estava carregado. Os demais arquivos foram importados assim:
+
+| Arquivo | Registros inseridos |
+| --- | ---: |
+| `dengue_2019.csv` | Já carregado; ignorado nessa execução |
+| `dengue_2020.csv` | 975.842 |
+| `dengue_2021.csv` | 540.049 |
+| `dengue_2022.csv` | 1.405.095 |
+| `dengue_2023.csv` | 1.645.956 |
+| `dengue_2024.csv` | 6.564.924 |
+| **Total inserido nessa execução** | **11.131.866** |
+
+### Perguntas analíticas e respostas
+
+Os resultados abaixo reproduzem a saída salva no notebook e representam uma fotografia do banco local naquela execução. O código de evolução `2` representa óbito pelo agravo; as taxas são calculadas como `óbitos / notificações do grupo × 100`. Rode novamente a carga e as consultas para atualizar os valores. As comparações são descritivas e não demonstram causalidade.
+
+| # | Pergunta | Resultado registrado |
+| ---: | --- | --- |
+| 1 | Qual é o total geral de notificações, óbitos pelo agravo e taxa? | 12.678.118 notificações; 10.294 óbitos; taxa de 0,08%. |
+| 2 | Qual é o total e a taxa entre notificações de pessoas com diabetes? | 486.909 notificações; 2.499 óbitos; taxa de 0,51%. |
+| 3 | Qual é o total e a taxa entre notificações de pessoas com hipertensão? | 1.148.143 notificações; 4.666 óbitos; taxa de 0,41%. |
+| 4 | Como notificações e taxa variam por sexo? | Feminino: 6.917.119; 5.205 óbitos; 0,08%. Masculino: 5.743.780; 5.080; 0,09%. Ignorado: 17.158; 8; 0,05%. |
+| 5 | Como os resultados variam por faixa etária? | Maior volume: 20–29 anos, com 2.377.322 notificações. Maior taxa: 60 anos ou mais, com 6.341 óbitos e taxa de 0,36%. |
+| 6 | Como os resultados variam ao cruzar faixa etária e sexo? | A maior taxa registrada foi entre homens com 60 anos ou mais: 3.322 óbitos em 733.177 notificações (0,45%). |
+| 7 | Qual é o total e a taxa entre pessoas com diabetes e hipertensão? | 307.420 notificações; 1.990 óbitos; taxa de 0,65%. |
+| 8 | Como as notificações se distribuem por mês? | 77 combinações de ano e mês, de dezembro de 2018 a abril de 2025, conforme a data de notificação disponível nos registros. |
+| 9 | Quais são os municípios com mais casos? | A consulta retorna os 20 primeiros. No resultado salvo, os três maiores códigos UF/município foram 35/3550308 (718.966 casos), 53/5300108 (502.464) e 31/3106200 (407.647). |
+
+### Gráficos da exploração
+
+O primeiro gráfico compara a população geral — usada apenas como referência — com os grupos de diabetes, hipertensão e presença simultânea das duas condições.
+
+![Total de notificações e taxa de óbito por comorbidade](docs/images/notificacoes_comorbidades.png)
+
+O gráfico por sexo apresenta os volumes de notificações e as taxas calculadas dentro de cada categoria.
+
+![Total de notificações e taxa de óbito por sexo](docs/images/notificacoes_por_sexo.png)
+
+A série mensal mostra a variação das contagens ao longo do tempo; não representa incidência ajustada pelo tamanho da população.
+
+![Evolução mensal de notificações de dengue](docs/images/evolucao_mensal_notificacoes.png)
+
+A consulta municipal retorna códigos de UF e município; ainda não há mapa na visualização.
 
 ## Qualidade e testes
 
@@ -237,5 +287,5 @@ Este projeto trabalha com dados de saúde. Os arquivos brutos e bancos locais n�
 
 - não compartilhe CSVs ou bancos locais contendo dados sensíveis;
 - não publique credenciais;
-- consulte [docs/fontes_e_licencas.md](docs/fontes_e_licencas.md) antes da redistribuição;
-- a licença do código ainda não foi definida.
+- consulte [fontes_e_licencas.md](fontes_e_licencas.md) antes da redistribuição;
+- o código e a documentação do projeto estão sob a [Licença MIT](LICENSE); essa licença não cobre os dados nem as dependências.
